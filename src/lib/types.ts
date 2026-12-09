@@ -1,6 +1,12 @@
 import type { ScoringHistory } from "./wordle";
 
-export type Checkpoint = { penalty: number; history: ScoringHistory; created_at: string | Date };
+export type Checkpoint = {
+  penalty: number;
+  history: ScoringHistory;
+  created_at: string | Date;
+  /** This device won the game but the submit hadn't gone through (local only, see checkpoint.ts). */
+  finished?: import("@/lib/checkpoint").Finished;
+};
 
 export type DailySubmission = {
   name: string;

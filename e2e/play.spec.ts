@@ -176,3 +176,44 @@ test("a started but unfinished daily shows Resume instead of Play, on any device
   await expect(other.getByRole("link", { name: "▶ Resume today's word" })).toBeVisible();
   await other.close();
 });
+
+test("a win whose submit is lost to the network is kept: no second guess, no extra time", async ({ page }) => {
+  await signIn(page, "netdrop", "/play");
+  const answer = sql("select upper(answer) from daily_words where league_id = 1 and day = current_date");
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect.poll(() => historyLen("netdrop")).toBe("1");
+  let blocked = true;
+  await page.route("**/rpc/submit_daily", (r) => (blocked ? r.abort() : r.continue()));
+  await typeWord(page, answer);
+  await expect(page.getByText(/retrying/)).toBeVisible();
+  // the winning row reached the checkpoint; the submit didn't
+  await expect.poll(() => historyLen("netdrop")).toBe("2");
+  const wonAfter = Number(sql("select extract(epoch from now() - created_at) from checkpoints where name='netdrop'"));
+
+  // the app reloads while still offline: the game stays won, there is no row to guess on again
+  await page.waitForTimeout(3000);
+  await page.reload();
+  await expect(page.getByText(/retrying/)).toBeVisible();
+  await page.keyboard.type(answer);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => historyLen("netdrop")).toBe("2");
+
+  blocked = false;
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await expect.poll(() => sql("select count(*) from submissions where name='netdrop' and day=current_date")).toBe("1");
+  const [time, paste] = sql("select time || '|' || paste from submissions where name='netdrop' and day=current_date").split("|");
+  expect(paste.split("\n")).toHaveLength(2);
+  expect(Number(time)).toBeLessThan(wonAfter + 1); // the time frozen at the first win, not after the reload
+});
+
+test("entering the same word again is ignored, not a second guess", async ({ page }) => {
+  await signIn(page, "repeat", "/play");
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect.poll(() => historyLen("repeat")).toBe("1");
+  const first = sql("select string_agg(x->>'letter', '' order by i) from checkpoints, jsonb_array_elements(history->0) with ordinality t(x, i) where name='repeat'");
+  await typeWord(page, first);
+  await expect(page.getByText("Already guessed")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(historyLen("repeat")).toBe("1");
+  expect(sql("select penalty from checkpoints where name='repeat'")).toBe("0");
+});

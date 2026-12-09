@@ -12,7 +12,7 @@ import {
 import { rpc } from "@/lib/supabase";
 import { leagueId } from "@/lib/league";
 import { flushPush } from "@/lib/push";
-import { clearProgress, saveProgress } from "@/lib/checkpoint";
+import { clearProgress, type Finished, finishProgress, saveProgress } from "@/lib/checkpoint";
 import { patchSession } from "@/lib/session";
 import { clearPrefetch } from "@/router";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -94,6 +94,8 @@ export default function Game(
   const [shake, setShake] = useState({ n: 0, row: -1 });
   // Set synchronously on a win, so an Enter that lands before the re-render can't score again.
   const doneRef = useRef(false);
+  // A won daily game's submit, frozen at the winning guess and resent until the server has it.
+  const finishedRef = useRef<Finished | null>(null);
   const lastReport = useRef({ text: "", at: -Infinity });
   const lastBattleMessage = useRef("");
   useEffect(() => {
@@ -110,6 +112,21 @@ export default function Game(
     }
     setPreviousWords(checkpoint.history);
     setCurrentWord("");
+    // Already won (e.g. the winning guess was saved but the submit was lost to a dropped
+    // connection, then the app reloaded): the first winning guess ends the game. Its time is the
+    // one frozen on this device at the win; only if this device never saw the win is it "now".
+    const last = checkpoint.history[checkpoint.history.length - 1];
+    if (last.every((x) => x.score === Scoring.green)) {
+      doneRef.current = true;
+      const f = checkpoint.finished;
+      if (f) {
+        finishedRef.current = f;
+        setPenalties(f.p_penalty);
+        setWon(new Date(checkpointDate().getTime() + (f.p_time - f.p_penalty) * 1000));
+      } else {
+        setWon(new Date());
+      }
+    }
   }, [checkpoint, startingWord, word]);
   useEffect(() => {
     if (!battle) {
@@ -394,7 +411,7 @@ export default function Game(
     if (!won || isPractice || battle) {
       return;
     }
-    const args = {
+    const args: Finished = finishedRef.current ?? {
       p_time: totalSeconds,
       p_penalty: penalties,
       p_word: word,
@@ -403,26 +420,68 @@ export default function Game(
         w.map(({ score }) => ["🟩", "🟨", "⬜"][score]).join("")
       ).join("\n"),
     };
-    (challenge_id !== undefined
-      ? rpc<{ pending_challenges: number }>("submit_challenge", { p_challenge_id: challenge_id, ...args })
-      : rpc<void>("submit_daily", args, { league }).then(() => undefined))
-      .then((res) => {
-        // Pages prefetched before the submit (e.g. today's stats) still hide pastes/playbacks.
-        clearPrefetch();
-        if (challenge_id === undefined) {
-          clearProgress();
-          patchSession({ played_today: true, started_today: false });
+    if (challenge_id === undefined && !finishedRef.current) {
+      finishedRef.current = args;
+      finishProgress(word, startingWord, { penalty: penalties, history: previousWords, league }, args);
+    }
+    // A dropped connection must never cost the result: keep resending the same frozen submit
+    // until the server answers. If an earlier attempt did land and only its answer was lost,
+    // the retry's "already played" means it went through.
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    let waiting = false; // a retry is scheduled (not in flight)
+    const retryNow = () => {
+      if (waiting && !stopped) { waiting = false; clearTimeout(timer); void send(); }
+    };
+    addEventListener("online", retryNow);
+    const done = () => removeEventListener("online", retryNow);
+    async function send() {
+      const first = attempt++ === 0;
+      try {
+        const res = await (challenge_id !== undefined
+          ? rpc<{ pending_challenges: number }>("submit_challenge", { p_challenge_id: challenge_id, ...args })
+          : rpc<void>("submit_daily", args, { league }).then(() => undefined));
+        succeeded(res);
+      } catch (e) {
+        const err = e as Error & { code?: string };
+        const already = /already played|duplicate/i.test(err.message);
+        if (already && !first) return succeeded(undefined);
+        if (!already && ["network", "timeout", "unloading"].includes(err.code ?? "")) {
+          if (stopped) return;
+          setSubmitFailed(true);
+          report("No connection. Your time is saved, retrying…", { record: false });
+          waiting = true;
+          timer = setTimeout(retryNow, Math.min(2000 * 2 ** (attempt - 1), 30_000));
+          return;
         }
-        if (res) patchSession({ pending_challenges: res.pending_challenges });
-        flushPush();
-      })
-      .catch((e: Error) => {
+        done();
         setSubmitFailed(true);
-        report(
-          /already played|duplicate/i.test(e.message) ? "You already played today" : "An error occurred, play again",
-          { record: false },
-        );
-      });
+        report(already ? "You already played today" : "An error occurred, play again", { record: false });
+      }
+    }
+    function succeeded(res: { pending_challenges: number } | undefined) {
+      done();
+      if (stopped) return;
+      if (attempt > 1) {
+        setSubmitFailed(false);
+        report("");
+      }
+      // Pages prefetched before the submit (e.g. today's stats) still hide pastes/playbacks.
+      clearPrefetch();
+      if (challenge_id === undefined) {
+        clearProgress();
+        patchSession({ played_today: true, started_today: false });
+      }
+      if (res) patchSession({ pending_challenges: res.pending_challenges });
+      flushPush();
+    }
+    void send();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      done();
+    };
   }, [won]);
   const [submitFailed, setSubmitFailed] = useState(false);
   const activePenalties = useMemo(() => {
@@ -455,6 +514,13 @@ export default function Game(
     }
     if (battle && penalties > 0) {
       report("You're still in the penalty box!", { record: false });
+      return;
+    }
+    // The same word again is a retry (a tap repeated after a dropped connection), never a new
+    // guess: the first one already counts.
+    if (previousWords.some((w) => w.map((x) => x.letter).join("") === currentWord)) {
+      setCurrentWord("");
+      report("Already guessed", { record: false });
       return;
     }
     const wordScore = wordScorer({ wordle, currentWord, previousWords, word });

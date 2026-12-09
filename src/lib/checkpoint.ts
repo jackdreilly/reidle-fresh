@@ -8,7 +8,9 @@ import type { Checkpoint } from "@/lib/types";
 import type { ScoringHistory } from "@/lib/wordle";
 
 type Progress = { penalty: number; history: ScoringHistory; league?: number | null };
-type Local = Progress & { word: string; startingWord: string; at: number };
+/** A won game's submit arguments, kept until submit_daily succeeds (see finishProgress). */
+export type Finished = { p_time: number; p_penalty: number; p_word: string; p_playback: unknown; p_paste: string };
+type Local = Progress & { word: string; startingWord: string; at: number; finished?: Finished };
 
 const STORE = "reidle:checkpoint";
 const read = (): Local | null => {
@@ -24,7 +26,21 @@ export function resumeFrom(cp: Checkpoint | undefined, word: string, startingWor
     ...cp,
     history: local.history.length > (cp.history?.length ?? 0) ? local.history : cp.history,
     penalty: Math.max(cp.penalty ?? 0, local.penalty ?? 0),
+    finished: local.finished,
   };
+}
+
+/**
+ * The daily game was just won: keep the exact submit (time frozen at the winning guess) on this
+ * device until the server has it, so a reload or a lost connection resubmits that same result
+ * instead of leaving the board open to be "won" again later.
+ */
+export function finishProgress(word: string, startingWord: string, p: Progress, finished: Finished) {
+  try {
+    localStorage.setItem(STORE, JSON.stringify({ ...p, word, startingWord, at: Date.now(), finished }));
+  } catch { /* ignore */ }
+  pending = p;
+  void pump();
 }
 
 let pending: Progress | null = null;
@@ -33,7 +49,12 @@ let retry: ReturnType<typeof setTimeout> | undefined;
 let delay = 1000;
 
 export function saveProgress(word: string, startingWord: string, p: Progress) {
-  try { localStorage.setItem(STORE, JSON.stringify({ ...p, word, startingWord, at: Date.now() })); } catch { /* ignore */ }
+  try {
+    const prev = read();
+    // never drop a won game's pending submit
+    const finished = prev?.word === word && prev.startingWord === startingWord ? prev.finished : undefined;
+    localStorage.setItem(STORE, JSON.stringify({ ...p, word, startingWord, at: Date.now(), finished }));
+  } catch { /* ignore */ }
   pending = p;
   void pump();
 }
