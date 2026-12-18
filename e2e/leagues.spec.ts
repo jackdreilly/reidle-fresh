@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signIn, sql } from "./helpers";
+import { signIn, sql, typeWord } from "./helpers";
 
 test("one league: straight in, the sidebar names it", async ({ page }) => {
   await signIn(page, "alice");
@@ -181,4 +181,30 @@ test("private league players can find Reidle Global, and leave it again", async 
   await page.locator("section").filter({ hasText: "Reidle Global" }).getByRole("button", { name: "Leave" }).click();
   await expect.poll(() => sql("select count(*) from league_members where name = 'alice' and league_id = 2")).toBe("0");
   await expect(page.getByRole("link", { name: /League Reidle OG/ })).toBeVisible();
+});
+
+test("after a daily game, the other leagues still to play today are one tap away", async ({ page }) => {
+  await signIn(page, "pia", "/play?league=1");
+  sql("insert into league_members (league_id, name) values (3, 'pia') on conflict do nothing");
+  await page.reload();
+  await expect(page).toHaveURL(/\/play$/);
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.locator("div.font-bold").first()).toBeVisible();
+  await page.waitForTimeout(500);
+  await typeWord(page, sql("select upper(answer) from daily_words where league_id = 1 and day = current_date"));
+  const row = page.getByTestId("still-to-play");
+  await expect(row).toBeVisible();
+  await expect(row.getByRole("button")).toHaveText(["▶ Book Club"]);
+  await page.screenshot({ path: "test-results/still-to-play.png" });
+
+  // one tap: Book Club's own Start page (a fresh game, not the finished board)
+  await row.getByRole("button", { name: "Play Book Club" }).click();
+  await expect(page.getByRole("button", { name: "Start" })).toBeVisible();
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect.poll(() => sql("select count(*) from checkpoints where name = 'pia' and league_id = 3")).toBe("1");
+  await page.waitForTimeout(500);
+  await typeWord(page, sql("select upper(answer) from daily_words where league_id = 3 and day = league_day(3)"));
+  await expect.poll(() => sql("select string_agg(league_id::text, ',' order by league_id) from submissions where name = 'pia' and challenge_id is null")).toBe("1,3");
+  await expect(page.getByText(/^\d+:\d{2}!$/).first()).toBeVisible();
+  await expect(page.getByTestId("still-to-play")).toHaveCount(0); // nothing left
 });

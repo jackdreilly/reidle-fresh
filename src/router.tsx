@@ -97,7 +97,7 @@ export async function navigate(href: string, opts: NavOpts = {}): Promise<void> 
     const kept = route.instant ? readPage(key) : undefined;
     if (kept !== undefined && !opts.refresh) {
       const mod = await route.page!();
-      finish(id, opts, url, { route, Page: mod.default, params, query: url.searchParams, data: JSON.parse(kept), key: url.href });
+      finish(id, opts, url, { route, Page: mod.default, params, query: url.searchParams, data: JSON.parse(kept), key });
       if (id === navId) measure(t0, "cache");
       return void Promise.resolve(fresh).then((data) => {
         writePage(key, data);
@@ -110,7 +110,7 @@ export async function navigate(href: string, opts: NavOpts = {}): Promise<void> 
     const [mod, data] = await Promise.all([route.page!(), fresh]);
     if (route.instant) writePage(key, data);
     // a refresh remounts the page so state derived from the old data (and realtime channels) restart
-    finish(id, opts, url, { route, Page: mod.default, params, query: url.searchParams, data, key: url.href + (opts.refresh ? "#" + id : "") });
+    finish(id, opts, url, { route, Page: mod.default, params, query: url.searchParams, data, key: key + (opts.refresh ? "#" + id : "") });
     if (id === navId && !opts.refresh) measure(t0, opts.first ? (navigator.serviceWorker?.controller ? "warm" : "cold") : "nav");
   } catch (e) {
     // superseded by a newer navigation, or the page is going away: nothing to report

@@ -13,8 +13,8 @@ import { rpc } from "@/lib/supabase";
 import { leagueId } from "@/lib/league";
 import { flushPush } from "@/lib/push";
 import { clearProgress, type Finished, finishProgress, saveProgress } from "@/lib/checkpoint";
-import { patchSession } from "@/lib/session";
-import { clearPrefetch } from "@/router";
+import { getSession, patchSession, switchLeague } from "@/lib/session";
+import { clearPrefetch, navigate } from "@/router";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import Confetti from "@/components/Confetti";
 export type Battle = {
@@ -472,6 +472,13 @@ export default function Game(
       if (challenge_id === undefined) {
         clearProgress();
         patchSession({ played_today: true, started_today: false });
+        // In other leagues too? Offer their daily games right here.
+        if (getSession().leagues.length > 1) {
+          rpc<ToPlay[]>("leagues_page").then(
+            (rows) => { if (!stopped) setToPlay(rows.filter((r) => !r.played && r.id !== league)); },
+            () => {},
+          );
+        }
       }
       if (res) patchSession({ pending_challenges: res.pending_challenges });
       flushPush();
@@ -484,6 +491,8 @@ export default function Game(
     };
   }, [won]);
   const [submitFailed, setSubmitFailed] = useState(false);
+  /** Daily games still to play today in the player's other leagues (filled once this one is submitted). */
+  const [toPlay, setToPlay] = useState<ToPlay[]>([]);
   const activePenalties = useMemo(() => {
     if (!battle?.penaltiesMap) return [];
     const now = Date.now();
@@ -795,6 +804,7 @@ export default function Game(
           keepPlaying={keepPlaying}
           onKeepPlaying={() => setKeepPlaying(true)}
         />
+        {won && !submitFailed && toPlay.length > 0 && <StillToPlay leagues={toPlay} />}
         {/* The board area is a size container between the status bar and the keyboard: the grid is
             always sized to FIT it (6 rows reserved from the start), so the board can never run under
             the keyboard. The width is always the 6-row width; 7..10+ rows only shrink the cells'
@@ -1112,5 +1122,32 @@ function LightbulbIcon() {
       <path d="M10 22h4" />
       <path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z" />
     </svg>
+  );
+}
+
+type ToPlay = { id: number; name: string; played: boolean; started?: boolean };
+
+/** After a daily game: the other leagues' daily games still waiting today, one tap each. */
+function StillToPlay({ leagues }: { leagues: ToPlay[] }) {
+  const shown = leagues.slice(0, 3);
+  const more = leagues.length - shown.length;
+  return (
+    <div data-testid="still-to-play" class="flex flex-wrap items-center justify-center gap-2 px-2 pb-1 text-sm">
+      <span class="text-gray-500">Still to play today:</span>
+      {shown.map((r) => (
+        <button
+          type="button"
+          class="inline-flex max-w-[12rem] items-center rounded-full bg-gradient-to-r from-pink-500 to-pink-600 px-3 py-1 font-semibold text-white shadow-sm active:scale-95"
+          aria-label={`${r.started ? "Resume" : "Play"} ${r.name}`}
+          onClick={async () => {
+            await switchLeague(r.id);
+            await navigate("/play");
+          }}
+        >
+          <span class="truncate">{r.started ? "Resume" : "▶"} {r.name}</span>
+        </button>
+      ))}
+      {more > 0 && <a href="/leagues" class="text-gray-500 underline">+{more} more</a>}
+    </div>
   );
 }
