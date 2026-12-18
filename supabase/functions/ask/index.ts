@@ -9,7 +9,7 @@ import { DECLARATIONS, label, runTool, type ToolLog } from "./tools.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const GEMINI_KEY = Deno.env.get("GEMINI_API_KEY") ?? "";
-const MODEL = Deno.env.get("GEMINI_MODEL") || "gemini-4-hydrogen";
+const MODEL = Deno.env.get("GEMINI_MODEL") || "gemini-helium";
 // When the main model keeps failing (free-tier quota, outage), a round falls back to Flash-Lite so Reidog still answers.
 const FALLBACK = "gemini-flash-lite-latest";
 const ROUND_MS = 20000;
@@ -112,7 +112,7 @@ Deno.serve(async (req) => {
       tools: [{ functionDeclarations: DECLARATIONS }],
       // after a few rounds of lookups, answer with what it has
       toolConfig: { functionCallingConfig: { mode: final ? "NONE" : "AUTO" } },
-      // Hydrogen thinks at "high" by default and counts thinking against maxOutputTokens: keep it quick and leave room
+      // Helium thinks at "high" by default and counts thinking against maxOutputTokens: keep it quick and leave room
       generationConfig: model === FALLBACK
         ? { temperature: 0.4, maxOutputTokens: 700 }
         : { maxOutputTokens: 4096, thinkingConfig: { thinkingLevel: "low" } },
