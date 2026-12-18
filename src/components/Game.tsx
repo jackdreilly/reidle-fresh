@@ -1,5 +1,5 @@
 import "./game.chunk.css";
-import ErrorBar from "@/components/ErrorBar";
+import ErrorBar, { type ToPlay } from "@/components/ErrorBar";
 import TimerText from "@/components/TimerText";
 import { Playback, PlaybackEvent, scoreColor } from "@/lib/playback";
 import { BattleState, Checkpoint } from "@/lib/types";
@@ -472,13 +472,15 @@ export default function Game(
       if (challenge_id === undefined) {
         clearProgress();
         patchSession({ played_today: true, started_today: false });
-        // In other leagues too? Offer their daily games right here.
+        // In other leagues too? The status line offers the next one (started ones first).
         if (getSession().leagues.length > 1) {
           rpc<ToPlay[]>("leagues_page").then(
-            (rows) => { if (!stopped) setToPlay(rows.filter((r) => !r.played && r.id !== league)); },
-            () => {},
+            (rows) => {
+              if (!stopped) setToPlay(rows.filter((r) => !r.played && r.id !== league).sort((a, b) => +!!b.started - +!!a.started));
+            },
+            () => { if (!stopped) setToPlay([]); },
           );
-        }
+        } else setToPlay([]);
       }
       if (res) patchSession({ pending_challenges: res.pending_challenges });
       flushPush();
@@ -491,8 +493,8 @@ export default function Game(
     };
   }, [won]);
   const [submitFailed, setSubmitFailed] = useState(false);
-  /** Daily games still to play today in the player's other leagues (filled once this one is submitted). */
-  const [toPlay, setToPlay] = useState<ToPlay[]>([]);
+  /** Daily games still to play today in the player's other leagues; null until known (after the submit). */
+  const [toPlay, setToPlay] = useState<ToPlay[] | null>(() => (getSession().leagues.length > 1 ? null : []));
   const activePenalties = useMemo(() => {
     if (!battle?.penaltiesMap) return [];
     const now = Date.now();
@@ -803,8 +805,12 @@ export default function Game(
           onReveal={behind ? () => setRevealed(true) : undefined}
           keepPlaying={keepPlaying}
           onKeepPlaying={() => setKeepPlaying(true)}
+          toPlay={toPlay}
+          onPlay={async (id) => {
+            await switchLeague(id);
+            await navigate("/play");
+          }}
         />
-        {won && !submitFailed && toPlay.length > 0 && <StillToPlay leagues={toPlay} />}
         {/* The board area is a size container between the status bar and the keyboard: the grid is
             always sized to FIT it (6 rows reserved from the start), so the board can never run under
             the keyboard. The width is always the 6-row width; 7..10+ rows only shrink the cells'
@@ -1125,29 +1131,3 @@ function LightbulbIcon() {
   );
 }
 
-type ToPlay = { id: number; name: string; played: boolean; started?: boolean };
-
-/** After a daily game: the other leagues' daily games still waiting today, one tap each. */
-function StillToPlay({ leagues }: { leagues: ToPlay[] }) {
-  const shown = leagues.slice(0, 3);
-  const more = leagues.length - shown.length;
-  return (
-    <div data-testid="still-to-play" class="flex flex-wrap items-center justify-center gap-2 px-2 pb-1 text-sm">
-      <span class="text-gray-500">Still to play today:</span>
-      {shown.map((r) => (
-        <button
-          type="button"
-          class="inline-flex max-w-[12rem] items-center rounded-full bg-gradient-to-r from-pink-500 to-pink-600 px-3 py-1 font-semibold text-white shadow-sm active:scale-95"
-          aria-label={`${r.started ? "Resume" : "Play"} ${r.name}`}
-          onClick={async () => {
-            await switchLeague(r.id);
-            await navigate("/play");
-          }}
-        >
-          <span class="truncate">{r.started ? "Resume" : "▶"} {r.name}</span>
-        </button>
-      ))}
-      {more > 0 && <a href="/leagues" class="text-gray-500 underline">+{more} more</a>}
-    </div>
-  );
-}

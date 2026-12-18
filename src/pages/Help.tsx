@@ -82,7 +82,7 @@ export default function Help() {
       </Section>
 
       <Section id="leagues" title="Leagues and invites">
-        <p>A league is your group: its own daily word, leaderboard, challenges and chat. You can be in several and switch between them from the menu. When you finish a day's game, any other league you still haven't played today shows up under the board, one tap away.</p>
+        <p>A league is your group: its own daily word, leaderboard, challenges and chat. You can be in several and switch between them from the menu. When you finish a day's game, the bar under the board shows how many leagues you still have to play today and a button for the next one.</p>
         <ul class="list-disc space-y-1 pl-5">
           <li><b>Invite people</b>: open <A href="/league">Invite &amp; league</A> and share the link. Whoever opens it signs in with Google or email right there and joins (private leagues need a login). Anyone not ready to sign in can play as a guest in Reidle Global instead. A commissioner can keep the link to commissioners only.</li>
           <li><b>Start your own</b>: <A href="/leagues/new">create a league</A> for family, friends or work. You become its commissioner and can set its name, reset time, scoring and who can invite.</li>
